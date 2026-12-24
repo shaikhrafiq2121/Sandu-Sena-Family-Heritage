@@ -33,7 +33,7 @@ if not st.session_state.get("authenticated", False):
         else:
             st.error("Incorrect password")
     st.stop()
-
+st.sidebar.caption("💻 Developed by Rafiq Shaikh")
 if st.sidebar.button("Sign out"):
     st.session_state["authenticated"] = False
     st.rerun()
