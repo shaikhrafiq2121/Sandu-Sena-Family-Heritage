@@ -22,6 +22,7 @@ for required in ("SUPABASE_URL", "SUPABASE_KEY", "ADMIN_PASSWORD"):
 
 if not st.session_state.get("authenticated", False):
     st.title("🌳 Sandu Sena | Family Heritage")
+    st.caption("💻 Developed & Designed by Rafiq Shaikh")
     with st.form("login"):
         password = st.text_input("Family access password", type="password")
         submit = st.form_submit_button("Sign in")
