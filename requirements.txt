@@ -2,3 +2,6 @@ streamlit>=1.35,<2
 Pillow>=10,<13
 deep-translator>=1.11,<2
 supabase>=2,<3
+streamlit
+supabase
+google-genai
