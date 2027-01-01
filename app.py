@@ -7,12 +7,8 @@ import uuid
 import streamlit as st
 from PIL import Image, UnidentifiedImageError
 from supabase import create_client
-from deep_translator import GoogleTranslator
-from deep_translator.exceptions import TooManyRequests
-from sandu_ai import show_sandu_chatbot
 
 st.set_page_config(page_title='Sandu Sena Family', page_icon='🌳', layout='wide')
-
 for key in ('SUPABASE_URL', 'SUPABASE_KEY', 'ADMIN_PASSWORD', 'OWNER_PASSWORD'):
     if not st.secrets.get(key):
         st.error(f'Missing secret: {key}')
@@ -26,8 +22,7 @@ if not st.session_state.get('authenticated', False):
         submitted = st.form_submit_button('Sign in')
     if submitted:
         if hmac.compare_digest(password, str(st.secrets['ADMIN_PASSWORD'])):
-            st.session_state['authenticated'] = True
-            st.session_state['is_admin'] = False
+            st.session_state.update(authenticated=True, is_admin=False)
             st.rerun()
         else:
             st.error('Incorrect password')
@@ -35,8 +30,7 @@ if not st.session_state.get('authenticated', False):
 
 st.sidebar.caption('💻 Developed by Rafiq Shaikh')
 if st.sidebar.button('Sign out'):
-    st.session_state['authenticated'] = False
-    st.session_state['is_admin'] = False
+    st.session_state.update(authenticated=False, is_admin=False)
     st.session_state.pop('sandu_chat_history', None)
     st.session_state.pop('owner_password', None)
     st.rerun()
@@ -60,16 +54,20 @@ else:
 
 
 def require_admin():
-    if not st.session_state.get('authenticated', False) or not st.session_state.get('is_admin', False):
-        st.error('Administrator access required.')
+    if not st.session_state.get('authenticated') or not st.session_state.get('is_admin'):
+        st.error('Administrator access required')
         st.stop()
 
 
-sb = create_client(st.secrets['SUPABASE_URL'], st.secrets['SUPABASE_KEY'])
+@st.cache_resource(show_spinner=False)
+def get_supabase_client():
+    return create_client(st.secrets['SUPABASE_URL'], st.secrets['SUPABASE_KEY'])
+
+
+sb = get_supabase_client()
 BUCKET = 'family-photos'
 language = st.sidebar.selectbox('🌐 View language / भाषा', ['English', 'हिंदी', 'मराठी'])
 lang = {'English': 'en', 'हिंदी': 'hi', 'मराठी': 'mr'}[language]
-
 UI = {
     'Family Tree': ('वंश वृक्ष', 'वंशवृक्ष'), 'Find a Person': ('व्यक्ति खोजें', 'व्यक्ती शोधा'),
     'Add Member': ('सदस्य जोड़ें', 'सदस्य जोडा'), 'Link Relatives': ('रिश्ते जोड़ें', 'नाती जोडा'),
@@ -82,25 +80,26 @@ UI = {
     'Entire family': ('पूरा परिवार', 'संपूर्ण कुटुंब'), 'Legend:': ('संकेत:', 'संकेत:'),
     'Search name, profession, or family branch': ('नाम, पेशा या शाखा खोजें', 'नाव, व्यवसाय किंवा शाखा शोधा'),
     'matches': ('परिणाम', 'निकाल'), 'Branch:': ('शाखा:', 'शाखा:'),
-    'Profession:': ('पेशा:', 'व्यवसाय:'), 'Biography:': ('जीवन परिचय:', 'चरित्र:'),
-    'Birth year:': ('जन्म वर्ष:', 'जन्म वर्ष:'), 'Life status:': ('जीवन स्थिति:', 'जीवन स्थिती:'),
-    'Father:': ('पिता:', 'वडील:'), 'Mother:': ('माता:', 'आई:'),
-    'Spouse(s):': ('जीवनसाथी:', 'जोडीदार:'), 'Children:': ('बच्चे:', 'मुले:'),
-    'Notes:': ('टिप्पणियाँ:', 'नोंदी:'), 'No photograph': ('फोटो उपलब्ध नहीं', 'फोटो उपलब्ध नाही'),
+    'Profession:': ('पेशा:', 'व्यवसाय:'), 'Birth year:': ('जन्म वर्ष:', 'जन्म वर्ष:'),
+    'Life status:': ('जीवन स्थिति:', 'जीवन स्थिती:'), 'Father:': ('पिता:', 'वडील:'),
+    'Mother:': ('माता:', 'आई:'), 'Spouse(s):': ('जीवनसाथी:', 'जोडीदार:'),
+    'Children:': ('बच्चे:', 'मुले:'), 'Notes:': ('टिप्पणियाँ:', 'नोंदी:'),
+    'No photograph': ('फोटो उपलब्ध नहीं', 'फोटो उपलब्ध नाही'),
     'Photograph unavailable': ('फोटो उपलब्ध नहीं', 'फोटो उपलब्ध नाही'),
     'Not recorded': ('दर्ज नहीं', 'नोंद नाही'), 'Unknown': ('अज्ञात', 'अज्ञात'),
     'Full name *': ('पूरा नाम *', 'पूर्ण नाव *'), 'Family branch': ('परिवार शाखा', 'कुटुंब शाखा'),
-    'Profession': ('पेशा', 'व्यवसाय'), 'Biography': ('जीवन परिचय', 'चरित्र'),
-    'Life status': ('जीवन स्थिति', 'जीवन स्थिती'), 'Living': ('जीवित', 'हयात'),
-    'Deceased': ('दिवंगत', 'दिवंगत'), 'Add member': ('सदस्य जोड़ें', 'सदस्य जोडा'),
+    'Profession': ('पेशा', 'व्यवसाय'), 'Life status': ('जीवन स्थिति', 'जीवन स्थिती'),
+    'Living': ('जीवित', 'हयात'), 'Deceased': ('दिवंगत', 'दिवंगत'),
+    'Add member': ('सदस्य जोड़ें', 'सदस्य जोडा'),
     'Create a relationship': ('रिश्ता बनाएँ', 'नाते तयार करा'),
     'Person A (parent if parent-child)': ('व्यक्ति A (माता-पिता)', 'व्यक्ती A (पालक)'),
     'Person B (child if parent-child)': ('व्यक्ति B (बच्चा)', 'व्यक्ती B (मूल)'),
     'Relationship': ('रिश्ता', 'नाते'), 'Parent → Child': ('माता-पिता → बच्चा', 'पालक → मूल'),
-    'Marriage / Spouse': ('विवाह / जीवनसाथी', 'विवाह / जोडीदार'), 'Sibling': ('भाई-बहन', 'भावंड'),
+    'Marriage / Spouse': ('विवाह / जीवनसाथी', 'विवाह / जोडीदार'),
+    'Sibling': ('भाई-बहन', 'भावंड'),
     'Parent type (only for Parent → Child)': ('माता-पिता का प्रकार', 'पालक प्रकार'),
-    'father': ('पिता', 'वडील'), 'mother': ('माता', 'आई'), 'unspecified': ('अनिर्दिष्ट', 'नमूद नाही'),
-    'Create link': ('रिश्ता जोड़ें', 'नाते जोडा'),
+    'father': ('पिता', 'वडील'), 'mother': ('माता', 'आई'),
+    'unspecified': ('अनिर्दिष्ट', 'नमूद नाही'), 'Create link': ('रिश्ता जोड़ें', 'नाते जोडा'),
     'Set Father / Mother for existing parent links': ('मौजूदा रिश्ते में पिता / माता चुनें', 'विद्यमान नात्यात वडील / आई निवडा'),
     'Existing parent-child link': ('मौजूदा रिश्ता', 'विद्यमान नाते'),
     'Identify parent as': ('माता-पिता का प्रकार', 'पालक ओळखा'),
@@ -122,9 +121,6 @@ UI = {
     'Download Members CSV': ('सदस्य CSV डाउनलोड करें', 'सदस्य CSV डाउनलोड करा'),
     'Download Links CSV': ('रिश्ते CSV डाउनलोड करें', 'नाती CSV डाउनलोड करा'),
     'Members with missing details': ('अधूरी जानकारी वाले सदस्य', 'अपूर्ण माहिती असलेले सदस्य'),
-    'Translate Biography': ('जीवन परिचय अनुवाद करें', 'चरित्र भाषांतरित करा'),
-    'Original biography': ('मूल जीवन परिचय', 'मूळ चरित्र'),
-    'Translation unavailable; showing original biography.': ('अनुवाद उपलब्ध नहीं; मूल परिचय दिखाया गया है।', 'भाषांतर उपलब्ध नाही; मूळ चरित्र दाखवले आहे.'),
     'No members yet. Use Add Member to start the family tree.': ('अभी कोई सदस्य नहीं। सदस्य जोड़ें।', 'अद्याप सदस्य नाहीत. सदस्य जोडा.'),
     'No relationships are recorded.': ('कोई रिश्ता दर्ज नहीं है।', 'कोणतेही नाते नोंदलेले नाही.'),
     'No members to delete.': ('हटाने के लिए सदस्य नहीं हैं।', 'हटवण्यासाठी सदस्य नाहीत.'),
@@ -136,60 +132,18 @@ UI = {
 
 def v(text):
     text = str(text or '')
-    if lang == 'en' or text not in UI:
-        return text
-    return UI[text][0 if lang == 'hi' else 1]
+    return text if lang == 'en' or text not in UI else UI[text][0 if lang == 'hi' else 1]
 
 
-@st.cache_data(show_spinner=False, ttl=86400, max_entries=2000)
-def translate_biography(text, target):
-    if not text or target == 'en':
-        return text
-    translator = GoogleTranslator(source='auto', target=target)
-    paragraphs = []
-    for paragraph in text.split('\n'):
-        words, chunks, current = paragraph.split(), [], ''
-        for word in words:
-            if current and len(current) + len(word) + 1 > 2400:
-                chunks.append(current)
-                current = word
-            else:
-                current = (current + ' ' + word).strip()
-        if current:
-            chunks.append(current)
-        paragraphs.append(' '.join(translator.translate(chunk) or chunk for chunk in chunks))
-    return '\n'.join(paragraphs)
+def biography_text(p):
+    return next((str(p[k]).strip() for k in ('bio_hi', 'bio', 'bio_mr')
+                 if p.get(k) and str(p[k]).strip()), '')
 
 
 def show_biography(p):
-    st.write('**' + v('Biography:') + '**')
-    english = p.get('bio') or ''
-    stored = {'en': english, 'hi': p.get('bio_hi') or '', 'mr': p.get('bio_mr') or ''}.get(lang, english)
-    if not english and not stored:
-        st.write(v('Not recorded'))
-        return
-    if stored:
-        st.write(stored)
-        return
-    key = f'bio_{p["id"]}_{lang}'
-    saved = st.session_state.get(key)
-    if saved and saved[0] != english:
-        st.session_state.pop(key, None)
-        saved = None
-    if st.button(v('Translate Biography'), key=f'btn_{key}'):
-        try:
-            st.session_state[key] = (english, translate_biography(english, lang))
-        except TooManyRequests:
-            st.warning(v('Translation unavailable; showing original biography.'))
-        except Exception as exc:
-            logging.warning('Biography translation error: %s', exc)
-            st.warning(v('Translation unavailable; showing original biography.'))
-    saved = st.session_state.get(key)
-    if saved and saved[0] == english:
-        st.write(saved[1])
-    else:
-        st.caption(v('Original biography'))
-        st.write(english)
+    st.write('**📖 जीवन परिचय:**')
+    text = biography_text(p)
+    st.write(text) if text else st.info('जीवन परिचय उपलब्ध नहीं है।')
 
 
 def fetch_all(table, ordering):
@@ -201,21 +155,27 @@ def fetch_all(table, ordering):
         batch = query.range(offset, offset + 499).execute().data or []
         rows.extend(batch)
         if len(batch) < 500:
-            break
+            return rows
         offset += 500
-    return rows
+
+
+@st.cache_data(ttl=300, max_entries=5, show_spinner=False)
+def load_family_data():
+    return fetch_all('people', ['id']), fetch_all('links', ['kind', 'a', 'b'])
 
 
 def follows(start, target, edges):
     todo, seen = [start], set()
+    adjacency = {}
+    for a, b in edges:
+        adjacency.setdefault(a, []).append(b)
     while todo:
         x = todo.pop()
         if x == target:
             return True
-        if x in seen:
-            continue
-        seen.add(x)
-        todo.extend(b for a, b in edges if a == x)
+        if x not in seen:
+            seen.add(x)
+            todo.extend(adjacency.get(x, []))
     return False
 
 
@@ -246,6 +206,28 @@ def graph(people, links, focus=None):
     return '\n'.join(lines + ['}'])
 
 
+def canonical_link(a, b, kind, parent_role=''):
+    if kind in ('spouse', 'sibling'):
+        a, b = sorted((a, b))
+    return {'a': a, 'b': b, 'kind': kind,
+            'parent_role': parent_role if kind == 'parent' else ''}
+
+
+def link_exists(a, b, kind, existing):
+    return any(l.get('kind') == kind and (
+        (l.get('a') == a and l.get('b') == b) or
+        (kind in ('spouse', 'sibling') and l.get('a') == b and l.get('b') == a)
+    ) for l in existing)
+
+
+def insert_link_if_missing(link, existing):
+    if link_exists(link['a'], link['b'], link['kind'], existing):
+        return False
+    sb.table('links').insert(link).execute()
+    existing.append(link)
+    return True
+
+
 def link_label(link, people_by_id):
     a, b = people_by_id[link['a']]['name'], people_by_id[link['b']]['name']
     return f'{a} [{link["a"]}] → {b} [{link["b"]}] ({link.get("parent_role") or link["kind"]})'
@@ -261,8 +243,13 @@ def upload_photo(image, pid):
     converted.save(out, 'JPEG', quality=85)
     name = f'{pid}_{uuid.uuid4().hex[:12]}.jpg'
     sb.storage.from_(BUCKET).upload(path=name, file=out.getvalue(),
-                                     file_options={'content-type': 'image/jpeg', 'upsert': 'false'})
+                                    file_options={'content-type': 'image/jpeg', 'upsert': 'false'})
     return name
+
+
+@st.cache_data(ttl=3600, max_entries=100, show_spinner=False)
+def get_photo(filename):
+    return sb.storage.from_(BUCKET).download(filename)
 
 
 def show_photo(filename):
@@ -270,24 +257,23 @@ def show_photo(filename):
         st.caption(v('No photograph'))
         return
     try:
-        st.image(sb.storage.from_(BUCKET).download(filename), width=170)
+        st.image(get_photo(filename), width=170)
     except Exception:
         st.caption(v('Photograph unavailable'))
 
 
 def done(message):
+    load_family_data.clear()
     st.session_state['notice'] = message
     st.rerun()
 
 
 try:
-    people = fetch_all('people', ['id'])
-    links = fetch_all('links', ['kind', 'a', 'b'])
+    people, links = load_family_data()
 except Exception as exc:
     st.error('Could not load Supabase records. Check tables, permissions and secrets.')
     st.exception(exc)
     st.stop()
-
 by_id = {p['id']: p for p in people}
 labels = {f'{p["name"]} [{p["id"]}]': p['id'] for p in people}
 label_list = list(labels)
@@ -296,17 +282,18 @@ st.title('🌳 Sandu Sena | Family Heritage')
 st.caption('💻 Developed & Designed by Rafiq Shaikh')
 if 'notice' in st.session_state:
     st.success(st.session_state.pop('notice'))
-
 viewer_menu = ['Family Tree', 'Find a Person', '🤖 Sandu Sena AI Assistant']
 admin_menu = ['Family Tree', 'Find a Person', 'Add Member', 'Link Relatives', 'Unlink Relatives',
               'Edit Member / Photo', 'Delete Member', 'Export CSV', 'Pending Details',
               '🤖 Sandu Sena AI Assistant']
 admin_pages = set(admin_menu) - set(viewer_menu)
-is_admin = st.session_state.get('is_admin', False)
-menu = admin_menu if is_admin else viewer_menu
+menu = admin_menu if st.session_state.get('is_admin', False) else viewer_menu
 page = st.sidebar.radio(v('Menu'), menu, format_func=v)
 if page in admin_pages:
     require_admin()
+if st.session_state.get('is_admin', False) and st.sidebar.button('🔄 Refresh Family Data'):
+    load_family_data.clear()
+    st.rerun()
 
 if page == 'Family Tree':
     a, b, c = st.columns(3)
@@ -314,19 +301,27 @@ if page == 'Family Tree':
     b.metric(v('Parent-child links'), sum(l['kind'] == 'parent' for l in links))
     c.metric(v('Marriages'), sum(l['kind'] == 'spouse' for l in links))
     selected = st.selectbox(v('View family'), ['Entire family'] + label_list,
+                            index=1 if label_list else 0,
                             format_func=lambda s: v(s) if s == 'Entire family' else s)
     if people:
-        st.graphviz_chart(graph(people, links, labels[selected] if selected != 'Entire family' else None), use_container_width=True)
+        focus = labels[selected] if selected != 'Entire family' else None
+        st.graphviz_chart(graph(people, links, focus), use_container_width=True)
     else:
         st.info(v('No members yet. Use Add Member to start the family tree.'))
     st.caption(v('Legend:') + ' Solid arrow = parent → child; dashed = spouse or sibling.')
 
 elif page == 'Find a Person':
-    q = st.text_input(v('Search name, profession, or family branch')).casefold()
-    matches = [p for p in people if q in ' '.join(str(p.get(k) or '') for k in ('name', 'profession', 'branch')).casefold()]
-    st.write(len(matches), v('matches'))
-    for p in matches:
-        with st.expander(f'{p["name"]} [{p["id"]}]', expanded=len(matches) == 1):
+    q = st.text_input(v('Search name, profession, or family branch'),
+                      placeholder='Enter a name, profession or branch...').strip().casefold()
+    if not q:
+        st.info('🔎 Enter a name to search family members.')
+    else:
+        matches = [p for p in people if q in ' '.join(str(p.get(k) or '')
+                   for k in ('name', 'profession', 'branch')).casefold()]
+        st.write(len(matches), v('matches'))
+        if matches:
+            choices = {f'{p["name"]} [{p["id"]}]': p for p in matches}
+            p = choices[st.selectbox('Select family member', list(choices))]
             a, b = st.columns([1, 3])
             with a:
                 show_photo(p.get('photo'))
@@ -351,29 +346,82 @@ elif page == 'Find a Person':
                     st.caption(v('Notes:') + ' ' + p['notes'])
 
 elif page == 'Add Member':
+    st.subheader('➕ Add a family member')
+    st.caption('Select existing relatives. Relationships are created when you save the member.')
+    none = 'Not selected'
+    options = [none] + label_list
     with st.form('add'):
         name = st.text_input(v('Full name *'))
         branch = st.text_input(v('Family branch'))
         profession = st.text_input(v('Profession'))
-        bio = st.text_area(v('Biography'))
-        bio_hi = st.text_area('Biography in Hindi / हिंदी जीवन परिचय')
-        bio_mr = st.text_area('Biography in Marathi / मराठी चरित्र')
+        bio_hi = st.text_area('📖 जीवन परिचय (हिंदी)')
         status = st.selectbox(v('Life status'), ['Unknown', 'Living', 'Deceased'], format_func=v)
+        st.markdown('#### 🌳 Family relationships (optional)')
+        left, right = st.columns(2)
+        with left:
+            father = st.selectbox('👨 Father', options)
+            mother = st.selectbox('👩 Mother', options)
+            spouse = st.selectbox('💍 Spouse', options)
+        with right:
+            existing_child = st.selectbox('👶 Existing child (new member is parent)', options)
+            parent_role = st.selectbox('Parent role for existing child',
+                                       ['unspecified', 'father', 'mother'], format_func=v)
+            siblings = st.multiselect('🤝 Existing siblings (select multiple)', label_list,
+                                          help='Select every existing sibling you want to link.')
         submit = st.form_submit_button(v('Add member'))
     if submit:
         require_admin()
+        selections = [x for x in (father, mother, spouse, existing_child) if x != none]
+        conflicting_siblings = set(siblings).intersection(selections)
         if not name.strip():
             st.error('Name required')
+        elif len(set(selections)) != len(selections):
+            st.error('Select different people for each relationship.')
+        elif conflicting_siblings:
+            st.error('A selected sibling cannot also be a parent, spouse, or child.')
         else:
             pid = 'P' + uuid.uuid4().hex[:16].upper()
+            planned = []
+            if father != none:
+                planned.append(canonical_link(labels[father], pid, 'parent', 'father'))
+            if mother != none:
+                planned.append(canonical_link(labels[mother], pid, 'parent', 'mother'))
+            if spouse != none:
+                planned.append(canonical_link(pid, labels[spouse], 'spouse'))
+            if existing_child != none:
+                planned.append(canonical_link(pid, labels[existing_child], 'parent',
+                                              '' if parent_role == 'unspecified' else parent_role))
+            for sibling in siblings:
+                planned.append(canonical_link(pid, labels[sibling], 'sibling'))
             try:
+                current_links = fetch_all('links', ['kind', 'a', 'b'])
+                edges = [(l['a'], l['b']) for l in current_links if l['kind'] == 'parent']
+                for link in planned:
+                    if link['kind'] == 'parent' and follows(link['b'], link['a'], edges):
+                        raise ValueError('Relationship would create an ancestry cycle')
+                    if link['kind'] == 'parent':
+                        edges.append((link['a'], link['b']))
                 sb.table('people').insert({'id': pid, 'name': name.strip(), 'branch': branch.strip(),
-                                           'profession': profession.strip(), 'bio': bio.strip(),
-                                           'bio_hi': bio_hi.strip(), 'bio_mr': bio_mr.strip(),
-                                           'status': status}).execute()
-                done(f'Added {name} as {pid}.')
+                    'profession': profession.strip(), 'bio_hi': bio_hi.strip(), 'status': status}).execute()
             except Exception as exc:
                 st.error(f'Unable to add member: {exc}')
+            else:
+                added, skipped, failed = 0, 0, []
+                for link in planned:
+                    try:
+                        if insert_link_if_missing(link, current_links):
+                            added += 1
+                        else:
+                            skipped += 1
+                    except Exception:
+                        logging.exception('Failed link for member %s', pid)
+                        failed.append(link['kind'])
+                if failed:
+                    load_family_data.clear()
+                    st.error(f'Member {name} [{pid}] was created, but these links failed: '
+                             f'{", ".join(failed)}. Complete them in Link Relatives.')
+                else:
+                    done(f'Added {name} [{pid}] with {added} link(s); {skipped} duplicate(s) skipped.')
 
 elif page == 'Link Relatives':
     st.subheader(v('Create a relationship'))
@@ -385,7 +433,8 @@ elif page == 'Link Relatives':
             second = st.selectbox(v('Person B (child if parent-child)'), label_list, index=1)
             kind = st.selectbox(v('Relationship'), ['parent', 'spouse', 'sibling'],
                                 format_func=lambda x: v({'parent': 'Parent → Child', 'spouse': 'Marriage / Spouse', 'sibling': 'Sibling'}[x]))
-            role = st.selectbox(v('Parent type (only for Parent → Child)'), ['father', 'mother', 'unspecified'], format_func=v)
+            role = st.selectbox(v('Parent type (only for Parent → Child)'),
+                                ['father', 'mother', 'unspecified'], format_func=v)
             submit = st.form_submit_button(v('Create link'))
         if submit:
             require_admin()
@@ -393,23 +442,24 @@ elif page == 'Link Relatives':
             if a == b:
                 st.error('Choose two different people.')
             else:
-                if kind != 'parent':
-                    a, b = sorted((a, b))
-                edges = [(l['a'], l['b']) for l in links if l['kind'] == 'parent']
-                if kind == 'parent' and follows(b, a, edges):
-                    st.error('This would create an ancestry cycle.')
-                else:
-                    try:
-                        sb.table('links').insert({'a': a, 'b': b, 'kind': kind,
-                            'parent_role': role if kind == 'parent' and role != 'unspecified' else ''}).execute()
+                candidate = canonical_link(a, b, kind, role if kind == 'parent' and role != 'unspecified' else '')
+                try:
+                    current_links = fetch_all('links', ['kind', 'a', 'b'])
+                    edges = [(l['a'], l['b']) for l in current_links if l['kind'] == 'parent']
+                    if kind == 'parent' and follows(b, a, edges):
+                        st.error('This would create an ancestry cycle.')
+                    elif insert_link_if_missing(candidate, current_links):
                         done('Relationship added.')
-                    except Exception as exc:
-                        st.warning(f'Duplicate or invalid link: {exc}')
+                    else:
+                        st.info('This relationship already exists. No duplicate was created.')
+                except Exception as exc:
+                    st.warning(f'Duplicate or invalid link: {exc}')
     st.divider()
     st.subheader(v('Set Father / Mother for existing parent links'))
     parents = [l for l in links if l['kind'] == 'parent' and l['a'] in by_id and l['b'] in by_id]
     if parents:
-        idx = st.selectbox(v('Existing parent-child link'), range(len(parents)), format_func=lambda i: link_label(parents[i], by_id))
+        idx = st.selectbox(v('Existing parent-child link'), range(len(parents)),
+                           format_func=lambda i: link_label(parents[i], by_id))
         l = parents[idx]
         roles = ['', 'father', 'mother']
         current = l.get('parent_role', '')
@@ -465,9 +515,9 @@ elif page == 'Edit Member / Photo':
             name = st.text_input(v('Full name'), value=p.get('name') or '')
             branch = st.text_input(v('Branch'), value=p.get('branch') or '')
             prof = st.text_input(v('Profession'), value=p.get('profession') or '')
-            bio = st.text_area(v('Biography'), value=p.get('bio') or '')
-            bio_hi = st.text_area('Biography in Hindi / हिंदी जीवन परिचय', value=p.get('bio_hi') or '')
-            bio_mr = st.text_area('Biography in Marathi / मराठी चरित्र', value=p.get('bio_mr') or '')
+            bio_hi = st.text_area('📖 जीवन परिचय (हिंदी)', value=p.get('bio_hi') or '')
+            if not p.get('bio_hi') and biography_text(p):
+                st.caption('Older biography exists in another column and remains preserved.')
             notes = st.text_area(v('Notes'), value=p.get('notes') or '')
             birth = st.text_input(v('Birth year'), value=str(p.get('birth_year') or ''))
             statuses = ['Unknown', 'Living', 'Deceased']
@@ -499,8 +549,8 @@ elif page == 'Edit Member / Photo':
                         st.stop()
                 try:
                     sb.table('people').update({'name': name.strip(), 'branch': branch.strip(),
-                        'profession': prof.strip(), 'bio': bio.strip(), 'bio_hi': bio_hi.strip(),
-                        'bio_mr': bio_mr.strip(), 'notes': notes.strip(), 'birth_year': birth.strip(),
+                        'profession': prof.strip(), 'bio_hi': bio_hi.strip(),
+                        'notes': notes.strip(), 'birth_year': birth.strip(),
                         'status': status, 'photo': filename}).eq('id', p['id']).execute()
                     if uploaded and p.get('photo') and p['photo'] != filename:
                         try:
@@ -524,7 +574,6 @@ elif page == 'Delete Member':
         if st.button(v('Delete Member'), disabled=not confirm):
             require_admin()
             try:
-                # Remove related links first to satisfy foreign-key constraints.
                 sb.table('links').delete().eq('a', pid).execute()
                 sb.table('links').delete().eq('b', pid).execute()
                 response = sb.table('people').delete().eq('id', pid).execute()
@@ -557,17 +606,19 @@ elif page == 'Export CSV':
 elif page == 'Pending Details':
     require_admin()
     st.subheader(v('Members with missing details'))
-    pending = [p for p in people if not p.get('branch') or not p.get('profession') or not p.get('birth_year')
-               or not p.get('bio') or p.get('status') == 'Unknown']
+    pending = [p for p in people if not p.get('branch') or not p.get('profession')
+               or not p.get('birth_year') or not biography_text(p) or p.get('status') == 'Unknown']
     if not pending:
         st.success(v('No incomplete member profiles found.'))
     for p in pending:
-        missing = [name for name, value in [('Branch', p.get('branch')), ('Profession', p.get('profession')),
-                    ('Birth year', p.get('birth_year')), ('Biography', p.get('bio')),
-                    ('Life status', '' if p.get('status') == 'Unknown' else p.get('status'))] if not value]
+        missing = [name for name, value in [('Branch', p.get('branch')),
+                   ('Profession', p.get('profession')), ('Birth year', p.get('birth_year')),
+                   ('Biography', biography_text(p)),
+                   ('Life status', '' if p.get('status') == 'Unknown' else p.get('status'))] if not value]
         st.warning(f'{p["name"]} [{p["id"]}]: {", ".join(v(x) for x in missing)}')
 
 elif page == '🤖 Sandu Sena AI Assistant':
+    from sandu_ai import show_sandu_chatbot
     show_sandu_chatbot()
 
 st.sidebar.divider()
