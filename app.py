@@ -143,7 +143,10 @@ def biography_text(p):
 def show_biography(p):
     st.write('**📖 जीवन परिचय:**')
     text = biography_text(p)
-    st.write(text) if text else st.info('जीवन परिचय उपलब्ध नहीं है।')
+    if text and str(text).strip():
+     st.write(text)
+    else:
+     st.info("जीवन परिचय उपलब्ध नहीं है।")
 
 
 def fetch_all(table, ordering):
