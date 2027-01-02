@@ -7,8 +7,53 @@ import uuid
 import streamlit as st
 from PIL import Image, UnidentifiedImageError
 from supabase import create_client
+from sandu_ai import show_sandu_chatbot
 
 st.set_page_config(page_title='Sandu Sena Family', page_icon='🌳', layout='wide')
+st.markdown("""
+<style>
+
+/* Premium AI Assistant Button */
+.st-key-sandu_ai_button button {
+    background: #111827 !important;
+    color: #FFFFFF !important;
+    border: 2px solid #374151 !important;
+    border-radius: 14px !important;
+
+    font-size: 18px !important;
+    font-weight: 900 !important;
+    letter-spacing: 0.5px !important;
+
+    padding: 14px 24px !important;
+    min-height: 55px !important;
+
+    box-shadow: 0 4px 12px rgba(0,0,0,0.25) !important;
+}
+
+/* Make text and icon bold */
+.st-key-sandu_ai_button button p {
+    color: #FFFFFF !important;
+    font-size: 18px !important;
+    font-weight: 900 !important;
+}
+
+/* Hover effect */
+.st-key-sandu_ai_button button:hover {
+    background: #1F2937 !important;
+    border-color: #10B981 !important;
+    color: #FFFFFF !important;
+    transform: translateY(-2px);
+    transition: all 0.2s ease;
+}
+
+/* Focus effect */
+.st-key-sandu_ai_button button:focus-visible {
+    outline: 3px solid #10B981 !important;
+    outline-offset: 3px;
+}
+
+</style>
+""", unsafe_allow_html=True)
 for key in ('SUPABASE_URL', 'SUPABASE_KEY', 'ADMIN_PASSWORD', 'OWNER_PASSWORD'):
     if not st.secrets.get(key):
         st.error(f'Missing secret: {key}')
@@ -143,10 +188,10 @@ def biography_text(p):
 def show_biography(p):
     st.write('**📖 जीवन परिचय:**')
     text = biography_text(p)
-    if text and str(text).strip():
-     st.write(text)
+    if text:
+        st.write(text)
     else:
-     st.info("जीवन परिचय उपलब्ध नहीं है।")
+        st.info('जीवन परिचय उपलब्ध नहीं है।')
 
 
 def fetch_all(table, ordering):
@@ -168,8 +213,7 @@ def load_family_data():
 
 
 def follows(start, target, edges):
-    todo, seen = [start], set()
-    adjacency = {}
+    todo, seen, adjacency = [start], set(), {}
     for a, b in edges:
         adjacency.setdefault(a, []).append(b)
     while todo:
@@ -212,15 +256,12 @@ def graph(people, links, focus=None):
 def canonical_link(a, b, kind, parent_role=''):
     if kind in ('spouse', 'sibling'):
         a, b = sorted((a, b))
-    return {'a': a, 'b': b, 'kind': kind,
-            'parent_role': parent_role if kind == 'parent' else ''}
+    return {'a': a, 'b': b, 'kind': kind, 'parent_role': parent_role if kind == 'parent' else ''}
 
 
 def link_exists(a, b, kind, existing):
-    return any(l.get('kind') == kind and (
-        (l.get('a') == a and l.get('b') == b) or
-        (kind in ('spouse', 'sibling') and l.get('a') == b and l.get('b') == a)
-    ) for l in existing)
+    return any(l.get('kind') == kind and ((l.get('a') == a and l.get('b') == b) or
+               (kind in ('spouse', 'sibling') and l.get('a') == b and l.get('b') == a)) for l in existing)
 
 
 def insert_link_if_missing(link, existing):
@@ -246,7 +287,7 @@ def upload_photo(image, pid):
     converted.save(out, 'JPEG', quality=85)
     name = f'{pid}_{uuid.uuid4().hex[:12]}.jpg'
     sb.storage.from_(BUCKET).upload(path=name, file=out.getvalue(),
-                                    file_options={'content-type': 'image/jpeg', 'upsert': 'false'})
+                                   file_options={'content-type': 'image/jpeg', 'upsert': 'false'})
     return name
 
 
@@ -271,6 +312,35 @@ def done(message):
     st.rerun()
 
 
+def show_person_profile(p, links, by_id):
+    st.subheader(f'📖 {p["name"]}')
+    if st.button('⬅ Back to Family Tree'):
+        st.session_state.pop('tree_person_id', None)
+        st.rerun()
+    left, right = st.columns([1, 3])
+    with left:
+        show_photo(p.get('photo'))
+    with right:
+        for title, value in [('Branch:', p.get('branch')), ('Profession:', p.get('profession'))]:
+            st.write('**' + v(title) + '**', value or v('Not recorded'))
+        show_biography(p)
+        st.write('**' + v('Birth year:') + '**', p.get('birth_year') or v('Unknown'))
+        st.write('**' + v('Life status:') + '**', v(p.get('status')))
+        if p.get('status') == 'Deceased':
+            st.info('🤲 May Allah grant them Jannat. Ameen.')
+        parents = [l for l in links if l['kind'] == 'parent' and l['b'] == p['id']]
+        fathers = [by_id[l['a']]['name'] for l in parents if l.get('parent_role') == 'father' and l['a'] in by_id]
+        mothers = [by_id[l['a']]['name'] for l in parents if l.get('parent_role') == 'mother' and l['a'] in by_id]
+        children = [by_id[l['b']]['name'] for l in links if l['kind'] == 'parent' and l['a'] == p['id'] and l['b'] in by_id]
+        spouses = [by_id[l['b'] if l['a'] == p['id'] else l['a']]['name'] for l in links
+                   if l['kind'] == 'spouse' and p['id'] in (l['a'], l['b'])
+                   and (l['b'] if l['a'] == p['id'] else l['a']) in by_id]
+        for title, names in [('Father:', fathers), ('Mother:', mothers), ('Spouse(s):', spouses), ('Children:', children)]:
+            st.write('**' + v(title) + '**', ', '.join(names) or v('Not recorded'))
+        if p.get('notes'):
+            st.caption(v('Notes:') + ' ' + p['notes'])
+
+
 try:
     people, links = load_family_data()
 except Exception as exc:
@@ -281,14 +351,44 @@ by_id = {p['id']: p for p in people}
 labels = {f'{p["name"]} [{p["id"]}]': p['id'] for p in people}
 label_list = list(labels)
 
-st.title('🌳 Sandu Sena | Family Heritage')
-st.caption('💻 Developed & Designed by Rafiq Shaikh')
+# The assistant is positioned at the top right on every authenticated page.
+st.markdown("""
+<style>
+/* Sandu Sena AI button */
+.st-key-sandu_ai_button button {
+    background-color: #14532D !important;
+    color: white !important;
+    border: 2px solid #D4AF37 !important;
+    border-radius: 12px !important;
+    font-weight: 700 !important;
+    font-size: 16px !important;
+    padding: 12px 20px !important;
+}
+
+.st-key-sandu_ai_button button:hover {
+    background-color: #166534 !important;
+    color: #FFD700 !important;
+    border-color: #FFD700 !important;
+}
+</style>
+""", unsafe_allow_html=True)
+header_left, header_right = st.columns([3, 1], vertical_alignment='top')
+with header_left:
+    st.title('🌳 Sandu Sena | Family Heritage')
+    st.caption('💻 Developed & Designed by Rafiq Shaikh')
+with header_right:
+   with st.popover(
+    '🤖 Ai परिवार',
+    use_container_width=True,
+    key='sandu_ai_button'
+):
+    show_sandu_chatbot(people, links, compact=True)
+
 if 'notice' in st.session_state:
     st.success(st.session_state.pop('notice'))
-viewer_menu = ['Family Tree', 'Find a Person', '🤖 Sandu Sena AI Assistant']
+viewer_menu = ['Family Tree', 'Find a Person']
 admin_menu = ['Family Tree', 'Find a Person', 'Add Member', 'Link Relatives', 'Unlink Relatives',
-              'Edit Member / Photo', 'Delete Member', 'Export CSV', 'Pending Details',
-              '🤖 Sandu Sena AI Assistant']
+              'Edit Member / Photo', 'Delete Member', 'Export CSV', 'Pending Details']
 admin_pages = set(admin_menu) - set(viewer_menu)
 menu = admin_menu if st.session_state.get('is_admin', False) else viewer_menu
 page = st.sidebar.radio(v('Menu'), menu, format_func=v)
@@ -299,19 +399,39 @@ if st.session_state.get('is_admin', False) and st.sidebar.button('🔄 Refresh F
     st.rerun()
 
 if page == 'Family Tree':
-    a, b, c = st.columns(3)
-    a.metric(v('Members'), len(people))
-    b.metric(v('Parent-child links'), sum(l['kind'] == 'parent' for l in links))
-    c.metric(v('Marriages'), sum(l['kind'] == 'spouse' for l in links))
-    selected = st.selectbox(v('View family'), ['Entire family'] + label_list,
-                            index=1 if label_list else 0,
-                            format_func=lambda s: v(s) if s == 'Entire family' else s)
-    if people:
-        focus = labels[selected] if selected != 'Entire family' else None
-        st.graphviz_chart(graph(people, links, focus), use_container_width=True)
+    if st.session_state.get('tree_person_id') in by_id:
+        show_person_profile(by_id[st.session_state['tree_person_id']], links, by_id)
     else:
-        st.info(v('No members yet. Use Add Member to start the family tree.'))
-    st.caption(v('Legend:') + ' Solid arrow = parent → child; dashed = spouse or sibling.')
+        a, b, c = st.columns(3)
+        a.metric(v('Members'), len(people))
+        b.metric(v('Parent-child links'), sum(l['kind'] == 'parent' for l in links))
+        c.metric(v('Marriages'), sum(l['kind'] == 'spouse' for l in links))
+        selected = st.selectbox(
+          v('View family'),
+    ['Entire family'] + label_list,
+    index=0,
+    format_func=lambda s: v(s) if s == 'Entire family' else s
+)
+        if people:
+            focus = labels[selected] if selected != 'Entire family' else None
+            st.graphviz_chart(graph(people, links, focus), use_container_width=True)
+            st.caption('📖 Select a member below to open their biography.')
+            # Native Graphviz charts do not report clicked nodes to Python.
+            visible_ids = {p['id'] for p in people}
+            if focus:
+                visible_ids = {focus}
+                for l in links:
+                    if focus in (l['a'], l['b']):
+                        visible_ids.update((l['a'], l['b']))
+            choices = [p for p in people if p['id'] in visible_ids]
+            if choices:
+                person = st.selectbox('Open biography', choices, format_func=lambda p: p['name'] + ' [' + p['id'] + ']')
+                if st.button('📖 View biography'):
+                    st.session_state['tree_person_id'] = person['id']
+                    st.rerun()
+        else:
+            st.info(v('No members yet. Use Add Member to start the family tree.'))
+        st.caption(v('Legend:') + ' Solid arrow = parent → child; dashed = spouse or sibling.')
 
 elif page == 'Find a Person':
     q = st.text_input(v('Search name, profession, or family branch'),
@@ -325,28 +445,7 @@ elif page == 'Find a Person':
         if matches:
             choices = {f'{p["name"]} [{p["id"]}]': p for p in matches}
             p = choices[st.selectbox('Select family member', list(choices))]
-            a, b = st.columns([1, 3])
-            with a:
-                show_photo(p.get('photo'))
-            with b:
-                for title, value in [('Branch:', p.get('branch')), ('Profession:', p.get('profession'))]:
-                    st.write('**' + v(title) + '**', value or v('Not recorded'))
-                show_biography(p)
-                st.write('**' + v('Birth year:') + '**', p.get('birth_year') or v('Unknown'))
-                st.write('**' + v('Life status:') + '**', v(p.get('status')))
-                if p.get('status') == 'Deceased':
-                    st.info('🤲 May Allah grant them Jannat. Ameen.')
-                parents = [l for l in links if l['kind'] == 'parent' and l['b'] == p['id']]
-                fathers = [by_id[l['a']]['name'] for l in parents if l.get('parent_role') == 'father' and l['a'] in by_id]
-                mothers = [by_id[l['a']]['name'] for l in parents if l.get('parent_role') == 'mother' and l['a'] in by_id]
-                children = [by_id[l['b']]['name'] for l in links if l['kind'] == 'parent' and l['a'] == p['id'] and l['b'] in by_id]
-                spouses = [by_id[l['b'] if l['a'] == p['id'] else l['a']]['name'] for l in links
-                           if l['kind'] == 'spouse' and p['id'] in (l['a'], l['b'])
-                           and (l['b'] if l['a'] == p['id'] else l['a']) in by_id]
-                for title, names in [('Father:', fathers), ('Mother:', mothers), ('Spouse(s):', spouses), ('Children:', children)]:
-                    st.write('**' + v(title) + '**', ', '.join(names) or v('Not recorded'))
-                if p.get('notes'):
-                    st.caption(v('Notes:') + ' ' + p['notes'])
+            show_person_profile(p, links, by_id)
 
 elif page == 'Add Member':
     st.subheader('➕ Add a family member')
@@ -367,20 +466,17 @@ elif page == 'Add Member':
             spouse = st.selectbox('💍 Spouse', options)
         with right:
             existing_child = st.selectbox('👶 Existing child (new member is parent)', options)
-            parent_role = st.selectbox('Parent role for existing child',
-                                       ['unspecified', 'father', 'mother'], format_func=v)
-            siblings = st.multiselect('🤝 Existing siblings (select multiple)', label_list,
-                                          help='Select every existing sibling you want to link.')
+            parent_role = st.selectbox('Parent role for existing child', ['unspecified', 'father', 'mother'], format_func=v)
+            siblings = st.multiselect('🤝 Existing siblings (select multiple)', label_list)
         submit = st.form_submit_button(v('Add member'))
     if submit:
         require_admin()
         selections = [x for x in (father, mother, spouse, existing_child) if x != none]
-        conflicting_siblings = set(siblings).intersection(selections)
         if not name.strip():
             st.error('Name required')
         elif len(set(selections)) != len(selections):
             st.error('Select different people for each relationship.')
-        elif conflicting_siblings:
+        elif set(siblings).intersection(selections):
             st.error('A selected sibling cannot also be a parent, spouse, or child.')
         else:
             pid = 'P' + uuid.uuid4().hex[:16].upper()
@@ -392,8 +488,7 @@ elif page == 'Add Member':
             if spouse != none:
                 planned.append(canonical_link(pid, labels[spouse], 'spouse'))
             if existing_child != none:
-                planned.append(canonical_link(pid, labels[existing_child], 'parent',
-                                              '' if parent_role == 'unspecified' else parent_role))
+                planned.append(canonical_link(pid, labels[existing_child], 'parent', '' if parent_role == 'unspecified' else parent_role))
             for sibling in siblings:
                 planned.append(canonical_link(pid, labels[sibling], 'sibling'))
             try:
@@ -421,8 +516,7 @@ elif page == 'Add Member':
                         failed.append(link['kind'])
                 if failed:
                     load_family_data.clear()
-                    st.error(f'Member {name} [{pid}] was created, but these links failed: '
-                             f'{", ".join(failed)}. Complete them in Link Relatives.')
+                    st.error(f'Member {name} [{pid}] was created, but these links failed: {", ".join(failed)}. Complete them in Link Relatives.')
                 else:
                     done(f'Added {name} [{pid}] with {added} link(s); {skipped} duplicate(s) skipped.')
 
@@ -436,8 +530,7 @@ elif page == 'Link Relatives':
             second = st.selectbox(v('Person B (child if parent-child)'), label_list, index=1)
             kind = st.selectbox(v('Relationship'), ['parent', 'spouse', 'sibling'],
                                 format_func=lambda x: v({'parent': 'Parent → Child', 'spouse': 'Marriage / Spouse', 'sibling': 'Sibling'}[x]))
-            role = st.selectbox(v('Parent type (only for Parent → Child)'),
-                                ['father', 'mother', 'unspecified'], format_func=v)
+            role = st.selectbox(v('Parent type (only for Parent → Child)'), ['father', 'mother', 'unspecified'], format_func=v)
             submit = st.form_submit_button(v('Create link'))
         if submit:
             require_admin()
@@ -461,8 +554,7 @@ elif page == 'Link Relatives':
     st.subheader(v('Set Father / Mother for existing parent links'))
     parents = [l for l in links if l['kind'] == 'parent' and l['a'] in by_id and l['b'] in by_id]
     if parents:
-        idx = st.selectbox(v('Existing parent-child link'), range(len(parents)),
-                           format_func=lambda i: link_label(parents[i], by_id))
+        idx = st.selectbox(v('Existing parent-child link'), range(len(parents)), format_func=lambda i: link_label(parents[i], by_id))
         l = parents[idx]
         roles = ['', 'father', 'mother']
         current = l.get('parent_role', '')
@@ -525,8 +617,7 @@ elif page == 'Edit Member / Photo':
             birth = st.text_input(v('Birth year'), value=str(p.get('birth_year') or ''))
             statuses = ['Unknown', 'Living', 'Deceased']
             status = st.selectbox(v('Life status'), statuses,
-                                  index=statuses.index(p.get('status')) if p.get('status') in statuses else 0,
-                                  format_func=v)
+                                  index=statuses.index(p.get('status')) if p.get('status') in statuses else 0, format_func=v)
             image = st.file_uploader(v('Photograph JPG/PNG, under 2 MB'), type=['jpg', 'jpeg', 'png'])
             submit = st.form_submit_button(v('Save changes'))
         if submit:
@@ -552,9 +643,8 @@ elif page == 'Edit Member / Photo':
                         st.stop()
                 try:
                     sb.table('people').update({'name': name.strip(), 'branch': branch.strip(),
-                        'profession': prof.strip(), 'bio_hi': bio_hi.strip(),
-                        'notes': notes.strip(), 'birth_year': birth.strip(),
-                        'status': status, 'photo': filename}).eq('id', p['id']).execute()
+                        'profession': prof.strip(), 'bio_hi': bio_hi.strip(), 'notes': notes.strip(),
+                        'birth_year': birth.strip(), 'status': status, 'photo': filename}).eq('id', p['id']).execute()
                     if uploaded and p.get('photo') and p['photo'] != filename:
                         try:
                             sb.storage.from_(BUCKET).remove([p['photo']])
@@ -619,10 +709,6 @@ elif page == 'Pending Details':
                    ('Biography', biography_text(p)),
                    ('Life status', '' if p.get('status') == 'Unknown' else p.get('status'))] if not value]
         st.warning(f'{p["name"]} [{p["id"]}]: {", ".join(v(x) for x in missing)}')
-
-elif page == '🤖 Sandu Sena AI Assistant':
-    from sandu_ai import show_sandu_chatbot
-    show_sandu_chatbot()
 
 st.sidebar.divider()
 st.sidebar.caption('Family-only application. Use individual accounts and access policies before wider publication.')
