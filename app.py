@@ -11,11 +11,10 @@ from streamlit_agraph import agraph, Node, Edge, Config
 from sandu_ai import show_sandu_chatbot
 
 st.set_page_config(page_title='Sandu Sena Family', page_icon='🌳', layout='wide')
-
 st.markdown('''<style>
-.st-key-sandu_ai_button button {background:#111827!important;color:white!important;border:2px solid #10b981!important;border-radius:14px!important;font-size:18px!important;font-weight:900!important;min-height:54px!important;box-shadow:0 4px 12px #0003!important}
-.st-key-sandu_ai_button button p {color:white!important;font-weight:900!important;font-size:18px!important}
-.st-key-sandu_ai_button button:hover {background:#064e3b!important;color:white!important}
+.st-key-sandu_ai_button button {background:#111827!important;color:#fff!important;border:2px solid #10b981!important;border-radius:14px!important;font-size:18px!important;font-weight:900!important;min-height:54px!important;box-shadow:0 4px 12px #0003!important}
+.st-key-sandu_ai_button button p {color:#fff!important;font-weight:900!important;font-size:18px!important}
+.st-key-sandu_ai_button button:hover {background:#064e3b!important;color:#fff!important}
 </style>''', unsafe_allow_html=True)
 
 for secret in ('SUPABASE_URL', 'SUPABASE_KEY', 'ADMIN_PASSWORD', 'OWNER_PASSWORD'):
@@ -238,23 +237,39 @@ def show_person_profile(p, links, by_id, back_button=True):
 
 
 def interactive_tree(people, links, focus=None):
+    """Single click returns a member ID; no database modifications."""
     visible = {p['id'] for p in people}
     if focus:
         visible = {focus}
         for link in links:
             if focus in (link['a'], link['b']):
                 visible.update((link['a'], link['b']))
-    nodes = [Node(id=p['id'], label=p['name'], shape='box', size=28,
-                  color='#fff0e4' if p.get('status') == 'Deceased' else '#e6f3f2',
-                  title='Click to view biography: ' + p['name'])
-             for p in people if p['id'] in visible]
-    edges = [Edge(source=l['a'], target=l['b'], label=l['kind'],
-                  dashes=l['kind'] != 'parent',
-                  arrows='to' if l['kind'] == 'parent' else '')
-             for l in links if l['a'] in visible and l['b'] in visible]
-    config = Config(width=1200, height=720, directed=True, physics=False,
-                    hierarchical=True, direction='UD', nodeSpacing=180,
-                    levelSeparation=170, treeSpacing=220)
+
+    nodes = [
+        Node(
+            id=p['id'],
+            label=p['name'],
+            shape='box',
+            size=28,
+            color='#fff0e4' if p.get('status') == 'Deceased' else '#e6f3f2',
+            title='Click once to view biography',
+            link=None,
+        )
+        for p in people if p['id'] in visible
+    ]
+    edges = [
+        Edge(
+            source=l['a'], target=l['b'], label=l['kind'],
+            dashes=l['kind'] != 'parent',
+            arrows='to' if l['kind'] == 'parent' else '',
+        )
+        for l in links if l['a'] in visible and l['b'] in visible
+    ]
+    config = Config(
+        width=1200, height=720, directed=True, physics=False,
+        hierarchical=True, direction='UD', nodeSpacing=180,
+        levelSeparation=170, treeSpacing=220,
+    )
     return agraph(nodes=nodes, edges=edges, config=config)
 
 
@@ -299,7 +314,7 @@ if page == 'Family Tree':
         selected = st.selectbox(v('View family'), ['Entire family'] + label_list,
                                 index=0, format_func=lambda s: v(s) if s == 'Entire family' else s)
         if people:
-            st.caption('👆 Click a name in the tree to open the biography.')
+            st.caption('👆 Single-click a name in the tree to open its biography.')
             focus = labels[selected] if selected != 'Entire family' else None
             clicked = interactive_tree(people, links, focus)
             if isinstance(clicked, str) and clicked in by_id:
@@ -401,6 +416,7 @@ elif page == 'Link Relatives':
             role = st.selectbox('Parent type', ['father', 'mother', 'unspecified'], format_func=v)
             submit = st.form_submit_button('Create link')
         if submit:
+            require_admin()
             a, b = labels[first], labels[second]
             if a == b:
                 st.error('Choose two different people.')
@@ -430,6 +446,7 @@ elif page == 'Link Relatives':
             index=roles.index(current_role) if current_role in roles else 0,
             format_func=lambda x: v(x) if x else v('unspecified'))
         if st.button('Save parent type'):
+            require_admin()
             try:
                 sb.table('links').update({'parent_role': new_role}).eq('a', l['a']).eq('b', l['b']).eq('kind', 'parent').execute()
                 done('Parent type updated.')
@@ -454,6 +471,7 @@ elif page == 'Unlink Relatives':
             l = visible[idx]
             confirm = st.checkbox('I confirm I want to remove only this relationship.')
             if st.button('Remove Relationship', disabled=not confirm):
+                require_admin()
                 try:
                     response = sb.table('links').delete().eq('a', l['a']).eq('b', l['b']).eq('kind', l['kind']).execute()
                     if response.data:
@@ -486,6 +504,7 @@ elif page == 'Edit Member / Photo':
             image = st.file_uploader('Photograph JPG/PNG, under 2 MB', type=['jpg', 'jpeg', 'png'])
             submit = st.form_submit_button('Save changes')
         if submit:
+            require_admin()
             if not name.strip():
                 st.error('Name required')
             elif birth.strip() and (not birth.strip().isdigit() or not 1000 <= int(birth.strip()) <= 2200):
@@ -528,6 +547,7 @@ elif page == 'Delete Member':
         st.write(by_id[pid]['name'])
         confirm = st.checkbox('Yes, I want to permanently delete this member')
         if st.button('Delete Member', disabled=not confirm):
+            require_admin()
             try:
                 sb.table('links').delete().eq('a', pid).execute()
                 sb.table('links').delete().eq('b', pid).execute()
@@ -545,6 +565,7 @@ elif page == 'Delete Member':
                 st.error(f'Could not delete member: {exc}')
 
 elif page == 'Export CSV':
+    require_admin()
     for title, rows, cols in [
         ('Members', people, ['id', 'name', 'branch', 'notes', 'profession', 'bio', 'bio_hi', 'bio_mr', 'birth_year', 'status', 'photo']),
         ('Links', links, ['a', 'b', 'kind', 'parent_role'])
@@ -558,6 +579,7 @@ elif page == 'Export CSV':
     st.warning('CSV does not include photo bytes. Back up Supabase Storage separately.')
 
 elif page == 'Pending Details':
+    require_admin()
     st.subheader('Members with missing details')
     pending = [p for p in people if not p.get('branch') or not p.get('profession')
                or not p.get('birth_year') or not biography_text(p) or p.get('status') == 'Unknown']
