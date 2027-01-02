@@ -5,3 +5,4 @@ supabase>=2,<3
 streamlit
 supabase
 google-genai
+tavily-python
