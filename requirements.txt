@@ -6,3 +6,4 @@ streamlit
 supabase
 google-genai
 tavily-python
+streamlit-agraph
