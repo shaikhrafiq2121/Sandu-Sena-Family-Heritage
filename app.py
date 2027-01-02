@@ -7,7 +7,11 @@ import uuid
 import streamlit as st
 from PIL import Image, UnidentifiedImageError
 from supabase import create_client
-from streamlit_agraph import agraph, Node, Edge, Config
+try:
+    from streamlit_agraph import agraph, Node, Edge, Config
+    AGRAPH_AVAILABLE = True
+except Exception:
+    AGRAPH_AVAILABLE = False
 from sandu_ai import show_sandu_chatbot
 
 st.set_page_config(page_title='Sandu Sena Family', page_icon='🌳', layout='wide')
@@ -316,15 +320,46 @@ if page == 'Family Tree':
         if people:
             st.caption('👆 Single-click a name in the tree to open its biography.')
             focus = labels[selected] if selected != 'Entire family' else None
-            clicked = interactive_tree(people, links, focus)
-            if isinstance(clicked, str) and clicked in by_id:
-                st.session_state['tree_person_id'] = clicked
-                st.rerun()
-        else:
-            st.info('No members yet. Use Add Member to start the family tree.')
-        st.caption('Solid arrow = parent → child; dashed = spouse or sibling.')
+            if AGRAPH_AVAILABLE:
 
-elif page == 'Find a Person':
+    clicked = interactive_tree(people, links, focus)
+
+    if isinstance(clicked, str) and clicked in by_id:
+        st.session_state['tree_person_id'] = clicked
+        st.rerun()
+
+else:
+
+    st.warning(
+        "Interactive family tree is temporarily unavailable. "
+        "You can still open every member's biography below."
+    )
+
+    choices = [
+        p for p in people
+        if focus is None
+        or p['id'] == focus
+        or any(
+            focus in (link['a'], link['b'])
+            and p['id'] in (link['a'], link['b'])
+            for link in links
+        )
+    ]
+
+    selected_person = st.selectbox(
+        "📖 Select family member",
+        choices,
+        format_func=lambda p: p['name']
+    )
+
+    if st.button("Open Biography"):
+        st.session_state['tree_person_id'] = selected_person['id']
+        st.rerun()
+   
+    else:
+            st.info('No members yet. Use Add Member to start the family tree.')
+    st.caption('Solid arrow = parent → child; dashed = spouse or sibling.')
+        elif page == 'Find a Person':
     q = st.text_input('Search name, profession, or family branch').strip().casefold()
     if not q:
         st.info('🔎 Enter a name to search family members.')
@@ -336,8 +371,8 @@ elif page == 'Find a Person':
             choices = {f'{p["name"]} [{p["id"]}]': p for p in matches}
             show_person_profile(choices[st.selectbox('Select family member', list(choices))], links, by_id, False)
 
-elif page == 'Add Member':
-    st.subheader('➕ Add a family member')
+        elif page == 'Add Member':
+         st.subheader('➕ Add a family member')
     none = 'Not selected'
     options = [none] + label_list
     with st.form('add'):
