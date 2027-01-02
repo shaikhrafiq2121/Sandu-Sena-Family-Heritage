@@ -6,4 +6,4 @@ streamlit
 supabase
 google-genai
 tavily-python
-git+https://github.com/ChrisDelClea/streamlit-agraph.git
+streamlit-agraph==0.0.45
