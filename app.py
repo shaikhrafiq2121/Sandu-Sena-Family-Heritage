@@ -7,12 +7,14 @@ import uuid
 import streamlit as st
 from PIL import Image, UnidentifiedImageError
 from supabase import create_client
+from sandu_ai import show_sandu_chatbot
+
+# The interactive component is optional. Its failure must not stop the app.
 try:
     from streamlit_agraph import agraph, Node, Edge, Config
     AGRAPH_AVAILABLE = True
 except Exception:
     AGRAPH_AVAILABLE = False
-from sandu_ai import show_sandu_chatbot
 
 st.set_page_config(page_title='Sandu Sena Family', page_icon='🌳', layout='wide')
 st.markdown('''<style>
@@ -82,10 +84,9 @@ UI = {
     'Add Member': ('सदस्य जोड़ें', 'सदस्य जोडा'), 'Link Relatives': ('रिश्ते जोड़ें', 'नाती जोडा'),
     'Unlink Relatives': ('रिश्ते हटाएँ', 'नाती काढा'),
     'Edit Member / Photo': ('सदस्य / फोटो संपादित करें', 'सदस्य / फोटो संपादित करा'),
-    'Delete Member': ('सदस्य हटाएँ', 'सदस्य हटवा'),
-    'Export CSV': ('CSV डाउनलोड करें', 'CSV डाउनलोड करा'),
-    'Pending Details': ('अधूरी जानकारी', 'अपूर्ण माहिती'),
-    'Menu': ('मेनू', 'मेनू'), 'Members': ('सदस्य', 'सदस्य'),
+    'Delete Member': ('सदस्य हटाएँ', 'सदस्य हटवा'), 'Export CSV': ('CSV डाउनलोड करें', 'CSV डाउनलोड करा'),
+    'Pending Details': ('अधूरी जानकारी', 'अपूर्ण माहिती'), 'Menu': ('मेनू', 'मेनू'),
+    'Members': ('सदस्य', 'सदस्य'),
     'Parent-child links': ('माता-पिता और बच्चे के रिश्ते', 'पालक-मूल संबंध'),
     'Marriages': ('विवाह', 'विवाह'), 'View family': ('परिवार देखें', 'कुटुंब पाहा'),
     'Entire family': ('पूरा परिवार', 'संपूर्ण कुटुंब'),
@@ -240,41 +241,58 @@ def show_person_profile(p, links, by_id, back_button=True):
             st.caption(v('Notes:') + ' ' + str(p['notes']))
 
 
-def interactive_tree(people, links, focus=None):
-    """Single click returns a member ID; no database modifications."""
-    visible = {p['id'] for p in people}
+def visible_ids(people, links, focus=None):
+    ids = {p['id'] for p in people}
     if focus:
-        visible = {focus}
+        ids = {focus}
         for link in links:
             if focus in (link['a'], link['b']):
-                visible.update((link['a'], link['b']))
+                ids.update((link['a'], link['b']))
+    return ids
 
+
+def interactive_tree(people, links, focus=None):
+    ids = visible_ids(people, links, focus)
     nodes = [
-        Node(
-            id=p['id'],
-            label=p['name'],
-            shape='box',
-            size=28,
-            color='#fff0e4' if p.get('status') == 'Deceased' else '#e6f3f2',
-            title='Click once to view biography',
-            link=None,
-        )
-        for p in people if p['id'] in visible
+        Node(id=p['id'], label=p['name'], shape='box', size=28,
+             color='#fff0e4' if p.get('status') == 'Deceased' else '#e6f3f2',
+             title='Click once to view biography', link=None)
+        for p in people if p['id'] in ids
     ]
     edges = [
-        Edge(
-            source=l['a'], target=l['b'], label=l['kind'],
-            dashes=l['kind'] != 'parent',
-            arrows='to' if l['kind'] == 'parent' else '',
-        )
-        for l in links if l['a'] in visible and l['b'] in visible
+        Edge(source=l['a'], target=l['b'], label=l['kind'],
+             dashes=l['kind'] != 'parent',
+             arrows='to' if l['kind'] == 'parent' else '')
+        for l in links if l['a'] in ids and l['b'] in ids
     ]
-    config = Config(
-        width=1200, height=720, directed=True, physics=False,
-        hierarchical=True, direction='UD', nodeSpacing=180,
-        levelSeparation=170, treeSpacing=220,
-    )
+    config = Config(width=1200, height=720, directed=True, physics=False,
+                    hierarchical=True, direction='UD', nodeSpacing=180,
+                    levelSeparation=170, treeSpacing=220)
     return agraph(nodes=nodes, edges=edges, config=config)
+
+
+def dot_escape(value):
+    return str(value).replace('\\', '\\\\').replace('"', '\\"').replace('\n', ' ')
+
+
+def fallback_tree(people, links, focus=None):
+    ids = visible_ids(people, links, focus)
+    dot = ['digraph G {', 'rankdir=TB;',
+           'graph [bgcolor="transparent",nodesep=0.45,ranksep=0.7];',
+           'node [shape=box,style="rounded,filled",fontname="Arial",fillcolor="#e6f3f2",color="#167a7f"];',
+           'edge [color="#64748b",fontname="Arial"];']
+    for p in people:
+        if p['id'] in ids:
+            color = '#fff0e4' if p.get('status') == 'Deceased' else '#e6f3f2'
+            dot.append(f'"{dot_escape(p["id"])}" [label="{dot_escape(p["name"])}",fillcolor="{color}"];')
+    for l in links:
+        if l['a'] in ids and l['b'] in ids:
+            a, b = dot_escape(l['a']), dot_escape(l['b'])
+            if l['kind'] == 'parent':
+                dot.append(f'"{a}" -> "{b}" [label="parent"];')
+            else:
+                dot.append(f'"{a}" -> "{b}" [style=dashed,dir=none,constraint=false,label="{dot_escape(l["kind"])}"];')
+    st.graphviz_chart('\n'.join(dot + ['}']), use_container_width=True)
 
 
 try:
@@ -318,48 +336,28 @@ if page == 'Family Tree':
         selected = st.selectbox(v('View family'), ['Entire family'] + label_list,
                                 index=0, format_func=lambda s: v(s) if s == 'Entire family' else s)
         if people:
-            st.caption('👆 Single-click a name in the tree to open its biography.')
             focus = labels[selected] if selected != 'Entire family' else None
             if AGRAPH_AVAILABLE:
-
-    clicked = interactive_tree(people, links, focus)
-
-    if isinstance(clicked, str) and clicked in by_id:
-        st.session_state['tree_person_id'] = clicked
-        st.rerun()
-
-else:
-
-    st.warning(
-        "Interactive family tree is temporarily unavailable. "
-        "You can still open every member's biography below."
-    )
-
-    choices = [
-        p for p in people
-        if focus is None
-        or p['id'] == focus
-        or any(
-            focus in (link['a'], link['b'])
-            and p['id'] in (link['a'], link['b'])
-            for link in links
-        )
-    ]
-
-    selected_person = st.selectbox(
-        "📖 Select family member",
-        choices,
-        format_func=lambda p: p['name']
-    )
-
-    if st.button("Open Biography"):
-        st.session_state['tree_person_id'] = selected_person['id']
-        st.rerun()
-   
-    else:
+                st.caption('👆 Single-click a name in the tree to open its biography.')
+                clicked = interactive_tree(people, links, focus)
+                if isinstance(clicked, str) and clicked in by_id:
+                    st.session_state['tree_person_id'] = clicked
+                    st.rerun()
+            else:
+                st.warning('Interactive tree is unavailable. Use the biography selector below.')
+                fallback_tree(people, links, focus)
+                choices = [p for p in people if p['id'] in visible_ids(people, links, focus)]
+                if choices:
+                    selected_person = st.selectbox('📖 Select family member', choices,
+                                                   format_func=lambda p: f'{p["name"]} [{p["id"]}]')
+                    if st.button('Open Biography'):
+                        st.session_state['tree_person_id'] = selected_person['id']
+                        st.rerun()
+        else:
             st.info('No members yet. Use Add Member to start the family tree.')
-    st.caption('Solid arrow = parent → child; dashed = spouse or sibling.')
-        elif page == 'Find a Person':
+        st.caption('Solid arrow = parent → child; dashed = spouse or sibling.')
+
+elif page == 'Find a Person':
     q = st.text_input('Search name, profession, or family branch').strip().casefold()
     if not q:
         st.info('🔎 Enter a name to search family members.')
@@ -371,8 +369,8 @@ else:
             choices = {f'{p["name"]} [{p["id"]}]': p for p in matches}
             show_person_profile(choices[st.selectbox('Select family member', list(choices))], links, by_id, False)
 
-        elif page == 'Add Member':
-         st.subheader('➕ Add a family member')
+elif page == 'Add Member':
+    st.subheader('➕ Add a family member')
     none = 'Not selected'
     options = [none] + label_list
     with st.form('add'):
